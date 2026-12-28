@@ -105,10 +105,28 @@ export function homeEnv(home, platform = process.platform) {
 }
 
 /**
+ * Java asks the system who the user is, so HOME alone leaves it in the real
+ * home. Every Java program reads JAVA_TOOL_OPTIONS as it starts, and that can
+ * set the home directory it is told about. Gradle keeps a background process
+ * between builds: one started here would go on believing in a scratch home
+ * that is gone, and one started earlier would know nothing of it, so Gradle
+ * is told to do without. `current` holds the values these variables have now.
+ */
+export function javaEnv(home, current = {}) {
+  const option = `-Duser.home=${home}`;
+  const add = (name, value) => [current[name], value].filter(Boolean).join(' ');
+  return {
+    JAVA_TOOL_OPTIONS: add('JAVA_TOOL_OPTIONS', /\s/.test(option) ? `"${option}"` : option),
+    GRADLE_OPTS: add('GRADLE_OPTS', '-Dorg.gradle.daemon=false'),
+  };
+}
+
+/**
  * The environment for the command: the caller's, with the home directory
  * swapped for `home` and the tool folders kept where they really are.
+ * With `java`, Java programs are told about the scratch home as well.
  */
-export function commandEnv(home, { env = process.env, realHome, platform = process.platform, keepTools = true } = {}) {
+export function commandEnv(home, { env = process.env, realHome, platform = process.platform, keepTools = true, java = false } = {}) {
   const out = { ...env };
   const set = (name, value) => {
     // Windows reads names without regard to case: drop any other spelling first.
@@ -127,6 +145,13 @@ export function commandEnv(home, { env = process.env, realHome, platform = proce
     }
   }
   for (const [name, value] of Object.entries(homeEnv(home, platform))) set(name, value);
+  if (java) {
+    const get = name => (platform === 'win32'
+      ? out[Object.keys(out).find(key => key.toUpperCase() === name.toUpperCase())]
+      : out[name]);
+    const current = { JAVA_TOOL_OPTIONS: get('JAVA_TOOL_OPTIONS'), GRADLE_OPTS: get('GRADLE_OPTS') };
+    for (const [name, value] of Object.entries(javaEnv(home, current))) set(name, value);
+  }
   return out;
 }
 

@@ -103,6 +103,29 @@ The home is looked at twenty times a second, so where tests take a few
 milliseconds each the line comes some tests late. It still narrows the search
 to the tests printed just before it; `--each` on those files settles it.
 
+### Java, Gradle, Kotlin
+
+Java asks the system who the user is and never reads `HOME`, so a Java
+program writes in your real home and nothing is seen. `--java` tells every
+Java program the command starts that the scratch home is its home:
+
+```console
+$ homeleak --java -- ./gradlew test
+Picked up JAVA_TOOL_OPTIONS: -Duser.home=/tmp/homeleak-Xltb7s
+...
+homeleak: `./gradlew test` wrote under the home directory:
+  created   .myapp/settings.properties
+```
+
+It does that through `JAVA_TOOL_OPTIONS`, which is why Java prints the
+`Picked up` line each time it starts. Gradle runs without its background
+daemon for the length of the command: a daemon started earlier would know
+nothing of the scratch home, and one started now would outlive it.
+
+Tried with Java 17 and Gradle 8.8. Not tried with Maven or sbt: they find
+`~/.m2` and `~/.ivy2` through the same setting, so expect them to download
+their dependencies again, and tell me how it went.
+
 ### Does it edit a file I already have?
 
 A test may only misbehave when there is something to break. `--seed` copies a
@@ -135,6 +158,7 @@ The exit status is 1 when something was written, so a step is enough:
 | `--no-bait` | Don't plant the bait files. |
 | `--no-real-check` | Don't check whether your real shell and git files changed (see below). |
 | `--no-keep-tools` | Don't point tools at their real folders (see below). |
+| `--java` | Move the home directory that Java programs see as well (see above). |
 | `--live` | Say each change as soon as it is seen, between the lines of the command's output. |
 | `--keep` | Keep the scratch home of a run that wrote something, and print where it is. |
 | `--json` | Print the report as JSON. The command's own output goes to stderr. |
@@ -167,11 +191,11 @@ a home that is empty in every respect.
 ## Limits
 
 - **A program that doesn't read `HOME` goes to your real home.** Most do read
-  it. Java doesn't (it asks the system for `user.home`), and neither does code
-  that looks the user up in the password database. As a safety net, `homeleak`
-  looks at a few real files before and after the run (`~/.zshrc`, `~/.bashrc`,
-  `~/.profile`, `~/.gitconfig`, `~/.npmrc`, `~/.ssh/config` and the like) and
-  says so if one changed. It can't tell you about the rest.
+  it. Code that looks the user up in the password database doesn't, and
+  neither does Java: for Java there is `--java`, below. As a safety net,
+  `homeleak` looks at a few real files before and after the run (`~/.zshrc`,
+  `~/.bashrc`, `~/.profile`, `~/.gitconfig`, `~/.npmrc`, `~/.ssh/config` and
+  the like) and says so if one changed. It can't tell you about the rest.
 - **Only the home directory is watched.** Writes in the project folder, in
   the temp folder or anywhere else are not reported.
 - **With `--each`, runs share the project folder.** If your tests write there,
@@ -190,8 +214,21 @@ run.exitCode; // 0
 ```
 
 `check(command, options)` takes the options of the command line in camelCase
-(`seed`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `keep`),
+(`seed`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `java`, `keep`),
 plus `cwd`, `env` and `output` (`'inherit'`, `'stderr'` or `'capture'`).
+
+## Found this way
+
+The suite in [Why](#why) is claude-mem's. Its two fixes were found by hand,
+with a scratch home and a loop over the test files, before this tool existed.
+Run on the same code, `homeleak --each` lists the same files.
+
+- [claude-mem #8347](https://github.com/thedotmack/claude-mem/pull/8347): the
+  test suite removed a line from the real `~/.zshrc`.
+- [claude-mem #8348](https://github.com/thedotmack/claude-mem/pull/8348): nine
+  test files wrote settings and markers in the real `~/.claude-mem`.
+
+Found something with it? Add it here.
 
 ## Contributing
 

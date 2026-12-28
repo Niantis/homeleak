@@ -108,6 +108,7 @@ export async function check(command, options = {}) {
     defaultIgnore = true,
     realCheck = true,
     keepTools = true,
+    java = false,
     keep = false,
     output = 'inherit',
     onChange,
@@ -127,7 +128,7 @@ export async function check(command, options = {}) {
     try {
       ran = await start(command, {
         cwd,
-        env: commandEnv(home, { env, realHome, platform, keepTools }),
+        env: commandEnv(home, { env, realHome, platform, keepTools, java }),
         output,
         platform,
       });

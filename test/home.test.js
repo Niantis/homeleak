@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import {
-  BAIT, commandEnv, createScratchHome, homeEnv, lookAtRealFiles, realFilesChanged, toolHomes,
+  BAIT, commandEnv, createScratchHome, homeEnv, javaEnv, lookAtRealFiles, realFilesChanged, toolHomes,
 } from '../src/home.js';
 
 let made;
@@ -84,6 +84,36 @@ test('tools can be left to look in the scratch home', () => {
   mkdirSync(join(realHome, '.cargo'));
   const env = commandEnv('/scratch/home', { env: {}, realHome, platform: 'linux', keepTools: false });
   assert.ok(!('CARGO_HOME' in env));
+});
+
+test('with java, Java programs are told about the scratch home, and Gradle to do without its daemon', () => {
+  const env = commandEnv('/scratch/home', { env: {}, platform: 'linux', java: true });
+  assert.equal(env.JAVA_TOOL_OPTIONS, '-Duser.home=/scratch/home');
+  assert.equal(env.GRADLE_OPTS, '-Dorg.gradle.daemon=false');
+});
+
+test('without java, those variables are left as they were', () => {
+  const env = commandEnv('/scratch/home', { env: { JAVA_TOOL_OPTIONS: '-Xmx1g' }, platform: 'linux' });
+  assert.equal(env.JAVA_TOOL_OPTIONS, '-Xmx1g');
+  assert.ok(!('GRADLE_OPTS' in env));
+});
+
+test('the Java options the caller had come first, so the scratch home wins over a home set there', () => {
+  const env = commandEnv('/scratch/home', {
+    env: { JAVA_TOOL_OPTIONS: '-Xmx1g -Duser.home=/elsewhere', GRADLE_OPTS: '-Xmx2g' }, platform: 'linux', java: true,
+  });
+  assert.equal(env.JAVA_TOOL_OPTIONS, '-Xmx1g -Duser.home=/elsewhere -Duser.home=/scratch/home');
+  assert.equal(env.GRADLE_OPTS, '-Xmx2g -Dorg.gradle.daemon=false');
+});
+
+test('a scratch home with a space in its path is quoted for Java', () => {
+  assert.equal(javaEnv('/tmp/a b/home').JAVA_TOOL_OPTIONS, '"-Duser.home=/tmp/a b/home"');
+});
+
+test('on Windows, the Java options are found whatever their spelling', () => {
+  const env = commandEnv('C:\\T\\home', { env: { Java_Tool_Options: '-Xmx1g' }, platform: 'win32', java: true });
+  assert.equal(env.JAVA_TOOL_OPTIONS, '-Xmx1g -Duser.home=C:\\T\\home');
+  assert.ok(!('Java_Tool_Options' in env));
 });
 
 test('every tool folder names a variable and a place under home', () => {

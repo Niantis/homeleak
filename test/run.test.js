@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -9,6 +10,8 @@ import { check, pool, statusOf } from '../src/run.js';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const fixture = name => join(root, 'fixtures', name);
 const node = process.execPath;
+// Java can run a source file on its own from version 11 on, with a full kit installed.
+const java = spawnSync('java', [fixture('Home.java')], { stdio: 'ignore' }).status === 0;
 
 let realHome;
 beforeEach(() => { realHome = mkdtempSync(join(tmpdir(), 'homeleak-real-')); });
@@ -75,6 +78,13 @@ test('an ignored path is not told', async () => {
   const told = [];
   await check([node, fixture('write.mjs'), '.npm/_cacache/index'], { realHome, output: 'capture', interval: 20, onChange: change => told.push(change.path) });
   assert.deepEqual(told, []);
+});
+
+test('with java, what a Java program writes in the home directory is seen', { skip: !java && 'no Java on this machine' }, async () => {
+  const run = await check(['java', fixture('Home.java'), 'from-java.txt'], { realHome, output: 'capture', java: true });
+  // Status 3 is the program finding itself in the real home, where it writes nothing.
+  assert.equal(run.exitCode, 0, run.output);
+  assert.deepEqual(run.changes, [{ change: 'created', path: 'from-java.txt', type: 'file' }]);
 });
 
 test('a command that cannot start says so', { skip: process.platform === 'win32' }, async () => {

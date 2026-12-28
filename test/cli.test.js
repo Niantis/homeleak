@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { commandFor, findFiles, main, textReport, VERSION } from '../src/cli.js';
+import { commandFor, findFiles, looksLikeJava, main, textReport, VERSION } from '../src/cli.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -243,6 +243,25 @@ test('--live says each change as it happens, on standard error', async () => {
 test('without --live nothing is said before the report', async () => {
   const { err } = await run(['--', node, fixture('steps.mjs'), '50'], { interval: 20 });
   assert.equal(err, '');
+});
+
+test('Java and its build tools are known by name, wherever they are', () => {
+  for (const command of [['java', '-jar', 'app.jar'], ['./gradlew', 'test'], ['.\\gradlew.bat', 'test'], ['/opt/maven/bin/mvn', 'verify'], ['C:\\jdk\\bin\\JAVA.EXE']]) {
+    assert.ok(looksLikeJava(command), command[0]);
+  }
+  for (const command of [['node', 'java.js'], ['javascript-tool'], ['npm', 'run', 'gradlew'], []]) {
+    assert.ok(!looksLikeJava(command), String(command[0]));
+  }
+});
+
+test('a Java command is told that --java exists, and not once it is given', async () => {
+  const gradlew = join(realHome, 'gradlew'); // not there: the warning comes before the command starts
+  const without = await run(['--', gradlew, 'test']);
+  assert.match(without.err, /^homeleak: Java does not read HOME.*Pass --java/);
+  const withIt = await run(['--java', '--', gradlew, 'test']);
+  assert.doesNotMatch(withIt.err, /Java does not read HOME/);
+  const other = await run(['--', node, fixture('exit.mjs'), '0']);
+  assert.doesNotMatch(other.err, /Java does not read HOME/);
 });
 
 test('the installed command works end to end', () => {

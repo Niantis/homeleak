@@ -5,6 +5,10 @@
 - `--live` says each change as soon as it is seen, between the lines of the
   command's output, so one run of a verbose test suite names the test that
   wrote. From JavaScript: the `onChange` option of `check`.
+- `--java` moves the home directory that Java programs see as well. Java does
+  not read `HOME`, so without it a Java program wrote in the real home unseen.
+  A command that is Java or one of its build tools, going by its name, now
+  gets a line saying so. From JavaScript: the `java` option of `check`.
 
 ## 0.1.0 (2026-12-29)
 

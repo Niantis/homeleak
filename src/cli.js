@@ -28,6 +28,8 @@ Options:
   --no-bait             Don't plant .zshrc, .bashrc, .profile and .gitconfig.
   --no-real-check       Don't check whether your real shell and git files changed.
   --no-keep-tools       Don't point CARGO_HOME, BUN_INSTALL, ... at the real folders.
+  --java                Move the home directory that Java programs see as well.
+                        Java does not read HOME.
   --live                Say each change as soon as it is seen, between the lines
                         of the command's output.
   --keep                Keep the scratch home of a run that wrote something.
@@ -52,6 +54,7 @@ const OPTIONS = {
   'no-bait': { type: 'boolean' },
   'no-real-check': { type: 'boolean' },
   'no-keep-tools': { type: 'boolean' },
+  java: { type: 'boolean' },
   live: { type: 'boolean' },
   keep: { type: 'boolean' },
   json: { type: 'boolean' },
@@ -59,6 +62,13 @@ const OPTIONS = {
   help: { type: 'boolean', short: 'h' },
   version: { type: 'boolean', short: 'v' },
 };
+
+const JAVA = /^(java|javaw|gradle|gradlew|mvn|mvnw|mvnd|sbt|scala|kotlin|lein|ant)(\.(bat|cmd|exe))?$/i;
+
+/** True when the command is Java or one of its build tools, going by its name. */
+export function looksLikeJava(command) {
+  return JAVA.test(String(command[0] ?? '').split(/[\\/]/).pop());
+}
 
 /** Files under `cwd` that match any pattern, sorted. node_modules and .git are never searched. */
 export function findFiles(patterns, cwd) {
@@ -172,11 +182,16 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     bait: !values['no-bait'],
     realCheck: !values['no-real-check'],
     keepTools: !values['no-keep-tools'],
+    java: Boolean(values.java),
     keep: Boolean(values.keep),
     output: values.json ? 'stderr' : 'inherit',
     onChange: values.live ? change => stderr.write(`homeleak: +${change.after.toFixed(1)}s${row(change).slice(1)}\n`) : undefined,
     ...overrides,
   };
+
+  if (!values.java && looksLikeJava(positionals)) {
+    stderr.write('homeleak: Java does not read HOME, so what it writes in your home will not be seen. Pass --java to move its home too.\n');
+  }
 
   let runs;
   if (values.each) {

@@ -43,6 +43,8 @@ Patterns: * stays inside one folder, ** crosses folders, ? is one character.
 Exit status: 1 when something was written under the home directory, 2 when
 homeleak could not run the command. Otherwise the command's own status
 (with --each: 0).
+
+On GitHub Actions, each run that wrote also gets an error annotation.
 `;
 
 const OPTIONS = {
@@ -158,8 +160,40 @@ export function jsonReport(runs) {
   }, null, 2);
 }
 
+const escapeData = text => String(text).replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
+const escapeProperty = text => escapeData(text).replaceAll(':', '%3A').replaceAll(',', '%2C');
+const NAMED = 5;
+
+/** The paths one run touched, without the folders that only hold another listed path. */
+function touched(run) {
+  const inside = change => run.changes.some(other => other.path.startsWith(`${change.path}/`));
+  return [
+    ...run.changes.filter(change => change.type !== 'dir' || !inside(change)).map(change => change.path),
+    ...run.real.map(change => `~/${change.path}`),
+  ];
+}
+
+/**
+ * One error line per run that wrote, in the form GitHub Actions turns into an
+ * annotation. With --each the line is tied to the file, so it shows on that
+ * file in the pull request. `workspace` is the root of the repository: GitHub
+ * wants paths from there, whatever folder the step runs in.
+ */
+export function annotations(runs, { each, cwd = process.cwd(), workspace = cwd }) {
+  return runs.filter(leaked).map(run => {
+    const paths = touched(run);
+    const named = paths.slice(0, NAMED).join(', ') + (paths.length > NAMED ? `, and ${paths.length - NAMED} more` : '');
+    if (!each) return `::error title=homeleak::${escapeData(`\`${show(run.command)}\` wrote under the home directory: ${named}`)}`;
+    const fromRoot = path.relative(workspace, path.resolve(cwd, run.file)).replaceAll('\\', '/');
+    const inRepository = fromRoot !== '' && !fromRoot.startsWith('../') && !path.isAbsolute(fromRoot);
+    return inRepository
+      ? `::error file=${escapeProperty(fromRoot)},line=1,title=homeleak::${escapeData(`This file wrote under the home directory: ${named}`)}`
+      : `::error title=homeleak::${escapeData(`${run.file} wrote under the home directory: ${named}`)}`;
+  });
+}
+
 /** Runs the tool. Returns the exit status. */
-export async function main(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, ...overrides } = {}) {
+export async function main(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, github = null, ...overrides } = {}) {
   let values, positionals;
   try {
     ({ values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }));
@@ -215,6 +249,9 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
   }
 
   stdout.write(`${values.json ? jsonReport(runs) : textReport(runs, { each: Boolean(values.each) })}\n`);
+  if (github && !values.json) {
+    for (const line of annotations(runs, { each: Boolean(values.each), cwd, workspace: github.workspace })) stdout.write(`${line}\n`);
+  }
   if (runs.some(leaked)) return 1;
   if (runs.some(run => run.error)) return 2;
   return values.each ? 0 : statusOf(runs[0]);

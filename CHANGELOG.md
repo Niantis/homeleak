@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (2026-12-29)
+
+- On GitHub Actions, each run that wrote gets an error annotation, so the
+  finding shows at the top of the run's page. With `--each` the annotation is
+  tied to the test file and shows on that file in the pull request. Nothing
+  to turn on: it follows `GITHUB_ACTIONS`. Left out with `--json`.
+
 ## 0.2.0 (2026-12-29)
 
 - `--live` says each change as soon as it is seen, between the lines of the

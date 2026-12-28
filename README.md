@@ -143,8 +143,25 @@ homeleak --seed seed -- npm test
 The exit status is 1 when something was written, so a step is enough:
 
 ```yaml
-- run: npx github:Niantis/homeleak -- npm test
+- run: npx github:Niantis/homeleak#v0.3.0 -- npm test
 ```
+
+On GitHub Actions, each run that wrote also gets an error annotation, so the
+finding shows at the top of the run's page and not only in the log. With
+`--each` the annotation is tied to the test file, and shows on that file in
+the pull request:
+
+```yaml
+- run: npx github:Niantis/homeleak#v0.3.0 --each 'test/**/*.test.js' -- node --test
+```
+
+```text
+Error: test/settings.test.js
+homeleak: This file wrote under the home directory: .myapp/settings.json
+```
+
+The annotations are left out with `--json`, where standard output holds the
+report and nothing else.
 
 ## Options
 

@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { commandFor, findFiles, looksLikeJava, main, textReport, VERSION } from '../src/cli.js';
+import { annotations, commandFor, findFiles, looksLikeJava, main, textReport, VERSION } from '../src/cli.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -262,6 +262,79 @@ test('a Java command is told that --java exists, and not once it is given', asyn
   assert.doesNotMatch(withIt.err, /Java does not read HOME/);
   const other = await run(['--', node, fixture('exit.mjs'), '0']);
   assert.doesNotMatch(other.err, /Java does not read HOME/);
+});
+
+const created = (...paths) => paths.map(entry => (entry.endsWith('/')
+  ? { change: 'created', path: entry.slice(0, -1), type: 'dir' }
+  : { change: 'created', path: entry, type: 'file' }));
+const leak = (changes, extra = {}) => ({ command: ['npm', 'test'], exitCode: 0, signal: null, changes, real: [], home: null, ...extra });
+
+test('for GitHub Actions, a run that wrote gets one error line and a clean run gets none', () => {
+  assert.deepEqual(annotations([leak(created('.app/state.json'))], { each: false }), [
+    '::error title=homeleak::`npm test` wrote under the home directory: .app/state.json',
+  ]);
+  assert.deepEqual(annotations([leak([])], { each: false }), []);
+});
+
+test('the error line leaves out a folder that only holds a listed file, and stops after five paths', () => {
+  const [folders] = annotations([leak(created('.app/', '.app/state.json', '.empty/'))], { each: false });
+  assert.match(folders, /home directory: \.app\/state\.json, \.empty$/);
+  const [many] = annotations([leak(created('a', 'b', 'c', 'd', 'e', 'f', 'g'))], { each: false });
+  assert.match(many, /home directory: a, b, c, d, e, and 2 more$/);
+});
+
+test('the error line names a real file that changed', () => {
+  const [line] = annotations([leak([], { real: [{ change: 'modified', path: '.zshrc', type: 'file' }] })], { each: false });
+  assert.match(line, /home directory: ~\/\.zshrc$/);
+});
+
+test('with --each, the error line is tied to the file, counted from the root of the repository', () => {
+  const runs = [leak(created('x'), { file: 'test/a.test.js' }), leak([], { file: 'test/b.test.js' })];
+  const workspace = join(tmpdir(), 'repository');
+  assert.deepEqual(annotations(runs, { each: true, cwd: workspace, workspace }), [
+    '::error file=test/a.test.js,line=1,title=homeleak::This file wrote under the home directory: x',
+  ]);
+  assert.deepEqual(annotations(runs, { each: true, cwd: join(workspace, 'packages', 'one'), workspace }), [
+    '::error file=packages/one/test/a.test.js,line=1,title=homeleak::This file wrote under the home directory: x',
+  ]);
+  assert.deepEqual(annotations(runs, { each: true, cwd: join(tmpdir(), 'elsewhere'), workspace }), [
+    '::error title=homeleak::test/a.test.js wrote under the home directory: x',
+  ]);
+});
+
+test('the error line escapes what GitHub Actions would read as its own syntax', () => {
+  const workspace = join(tmpdir(), 'repository');
+  const [line] = annotations([leak(created('100%\nreal'), { file: 'test/a,b:c.test.js' })], { each: true, cwd: workspace, workspace });
+  assert.equal(line, '::error file=test/a%2Cb%3Ac.test.js,line=1,title=homeleak::This file wrote under the home directory: 100%25%0Areal');
+});
+
+test('the error lines follow the report on GitHub Actions only, and never with --json', async () => {
+  const github = { workspace: root };
+  const single = await run(['--', node, fixture('write.mjs'), 'ci.txt'], { github });
+  assert.match(single.out, /created {3}ci\.txt\n::error title=homeleak::`.+write\.mjs ci\.txt` wrote under the home directory: ci\.txt\n$/);
+
+  const each = await run(['--each', 'fixtures/each/*.case.mjs', '--', node], { github });
+  assert.match(each.out, /\n::error file=fixtures\/each\/leaky\.case\.mjs,line=1,title=homeleak::This file wrote under the home directory: \.leaky-app\/state\.json\n$/);
+  assert.equal(each.out.match(/^::error /gm).length, 1);
+
+  const clean = await run(['--', node, fixture('temp.mjs')], { github });
+  assert.doesNotMatch(clean.out, /::error/);
+  const json = await run(['--json', '--', node, fixture('write.mjs'), 'ci.txt'], { github });
+  assert.doesNotMatch(json.out, /::error/);
+  assert.equal(JSON.parse(json.out).summary.leaked, 1);
+  const elsewhere = await run(['--', node, fixture('write.mjs'), 'ci.txt']);
+  assert.doesNotMatch(elsewhere.out, /::error/);
+});
+
+test('the installed command prints the error lines when GITHUB_ACTIONS says so', () => {
+  const { GITHUB_ACTIONS, GITHUB_WORKSPACE, ...env } = process.env;
+  const args = [join(root, 'bin', 'homeleak.js'), '--no-real-check', '--each', 'fixtures/each/leaky.case.mjs', '--', node];
+  const onActions = spawnSync(node, args, { cwd: root, encoding: 'utf8', env: { ...env, GITHUB_ACTIONS: 'true', GITHUB_WORKSPACE: dirname(root) } });
+  assert.equal(onActions.status, 1, onActions.stderr);
+  assert.match(onActions.stdout, new RegExp(`\\n::error file=${basename(root)}/fixtures/each/leaky\\.case\\.mjs,line=1,title=homeleak::`));
+  const elsewhere = spawnSync(node, args, { cwd: root, encoding: 'utf8', env });
+  assert.equal(elsewhere.status, 1, elsewhere.stderr);
+  assert.doesNotMatch(elsewhere.stdout, /::error/);
 });
 
 test('the installed command works end to end', () => {

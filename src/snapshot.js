@@ -17,14 +17,19 @@ function hashFile(path) {
   return hash.digest('hex');
 }
 
-/** What a path looks like: enough to tell whether it changed. `deep` is off for paths nobody will report. */
-function describe(path, deep) {
+/**
+ * What a path looks like: enough to tell whether it changed. A file is known
+ * by its content ('deep'), by its size and time ('quick'), or not looked at
+ * at all ('none', for paths nobody will report).
+ */
+function describe(path, how) {
   const stat = lstatSync(path);
   const mode = (stat.mode & 0o7777).toString(8);
   if (stat.isSymbolicLink()) return { type: 'link', mark: readlinkSync(path) };
   if (stat.isDirectory()) return { type: 'dir', mark: mode };
   if (!stat.isFile()) return { type: 'other', mark: mode };
-  return { type: 'file', mark: deep ? `${mode}:${hashFile(path)}` : '' };
+  if (how === 'none') return { type: 'file', mark: '' };
+  return { type: 'file', mark: how === 'quick' ? `${mode}:${stat.size}:${stat.mtimeMs}` : `${mode}:${hashFile(path)}` };
 }
 
 /**
@@ -33,9 +38,10 @@ function describe(path, deep) {
  * vanishes or can't be read while we look is left out.
  *
  * A path that `skip` accepts is recorded without being read or entered: it
- * will not be reported, and a cache can hold a great many files.
+ * will not be reported, and a cache can hold a great many files. With
+ * `quick`, files are told apart by size and time, not by reading them.
  */
-export function snapshot(root, skip = () => false) {
+export function snapshot(root, skip = () => false, { quick = false } = {}) {
   const seen = new Map();
   const walk = relative => {
     let names;
@@ -49,7 +55,7 @@ export function snapshot(root, skip = () => false) {
       const skipped = skip(child);
       let entry;
       try {
-        entry = describe(join(root, child), !skipped);
+        entry = describe(join(root, child), skipped ? 'none' : quick ? 'quick' : 'deep');
       } catch {
         continue;
       }

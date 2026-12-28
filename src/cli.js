@@ -28,6 +28,8 @@ Options:
   --no-bait             Don't plant .zshrc, .bashrc, .profile and .gitconfig.
   --no-real-check       Don't check whether your real shell and git files changed.
   --no-keep-tools       Don't point CARGO_HOME, BUN_INSTALL, ... at the real folders.
+  --live                Say each change as soon as it is seen, between the lines
+                        of the command's output.
   --keep                Keep the scratch home of a run that wrote something.
   --json                Print the report as JSON. The command's own output goes to stderr.
   --quiet               No progress line.
@@ -50,6 +52,7 @@ const OPTIONS = {
   'no-bait': { type: 'boolean' },
   'no-real-check': { type: 'boolean' },
   'no-keep-tools': { type: 'boolean' },
+  live: { type: 'boolean' },
   keep: { type: 'boolean' },
   json: { type: 'boolean' },
   quiet: { type: 'boolean' },
@@ -171,6 +174,7 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     keepTools: !values['no-keep-tools'],
     keep: Boolean(values.keep),
     output: values.json ? 'stderr' : 'inherit',
+    onChange: values.live ? change => stderr.write(`homeleak: +${change.after.toFixed(1)}s${row(change).slice(1)}\n`) : undefined,
     ...overrides,
   };
 
@@ -184,7 +188,7 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     const jobs = Number(values.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)));
     const progress = !values.quiet && !values.json && stderr.isTTY;
     let done = 0, found = 0;
-    const one = async file => ({ file, ...await check(commandFor(positionals, file), { ...options, output: 'capture' }) });
+    const one = async file => ({ file, ...await check(commandFor(positionals, file), { ...options, output: 'capture', onChange: undefined }) });
     runs = await pool(files, jobs, one, run => {
       done++;
       if (leaked(run)) found++;

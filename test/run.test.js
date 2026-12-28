@@ -54,6 +54,29 @@ test('a change of permissions alone is a change', { skip: process.platform === '
   assert.deepEqual(run.changes, [{ change: 'modified', path: '.zshrc', type: 'file' }]);
 });
 
+test('each change is told once, while the command still runs', async () => {
+  const told = [];
+  const run = await check([node, fixture('steps.mjs'), '500'], {
+    realHome, output: 'capture', interval: 20, onChange: change => told.push(change),
+  });
+  assert.deepEqual(told.map(change => `${change.change} ${change.path}`), ['created one.txt', 'created two.txt', 'deleted .profile']);
+  // The first was seen long before the last, so not all at the end.
+  assert.ok(told[2].after - told[0].after >= 0.2, JSON.stringify(told));
+  assert.equal(run.changes.length, 3);
+});
+
+test('a new folder is told through the files in it', async () => {
+  const told = [];
+  await check([node, fixture('write.mjs'), 'app/logs/today.log'], { realHome, output: 'capture', interval: 20, onChange: change => told.push(change.path) });
+  assert.deepEqual(told, ['app/logs/today.log']);
+});
+
+test('an ignored path is not told', async () => {
+  const told = [];
+  await check([node, fixture('write.mjs'), '.npm/_cacache/index'], { realHome, output: 'capture', interval: 20, onChange: change => told.push(change.path) });
+  assert.deepEqual(told, []);
+});
+
 test('a command that cannot start says so', { skip: process.platform === 'win32' }, async () => {
   const run = await check(['homeleak-no-such-command-anywhere'], { realHome, output: 'capture' });
   assert.equal(run.exitCode, null);

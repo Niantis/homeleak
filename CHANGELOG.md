@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 (2026-12-29)
+
+- `--live` says each change as soon as it is seen, between the lines of the
+  command's output, so one run of a verbose test suite names the test that
+  wrote. From JavaScript: the `onChange` option of `check`.
+
 ## 0.1.0 (2026-12-29)
 
 First version.

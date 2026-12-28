@@ -1,6 +1,6 @@
 {
   "name": "homeleak",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Find the commands and tests that write in your home directory.",
   "keywords": [
     "test",

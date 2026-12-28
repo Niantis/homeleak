@@ -233,6 +233,18 @@ test('a long list of findings is cut at twenty', () => {
   assert.match(report, /\n {2}created {3}file-19\n {2}\.\.\. and 3 more$/);
 });
 
+test('--live says each change as it happens, on standard error', async () => {
+  const { status, out, err } = await run(['--live', '--', node, fixture('steps.mjs'), '150'], { interval: 20 });
+  assert.equal(status, 1);
+  assert.match(err, /^homeleak: \+\d+\.\ds created {3}one\.txt\nhomeleak: \+\d+\.\ds created {3}two\.txt\nhomeleak: \+\d+\.\ds deleted {3}\.profile\n$/);
+  assert.match(out, /wrote under the home directory:\n {2}deleted {3}\.profile\n {2}created {3}one\.txt\n {2}created {3}two\.txt\n$/);
+});
+
+test('without --live nothing is said before the report', async () => {
+  const { err } = await run(['--', node, fixture('steps.mjs'), '50'], { interval: 20 });
+  assert.equal(err, '');
+});
+
 test('the installed command works end to end', () => {
   const result = spawnSync(node, [join(root, 'bin', 'homeleak.js'), '--no-real-check', '--', node, fixture('write.mjs'), 'e2e.txt'], { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 1);

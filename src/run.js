@@ -59,12 +59,39 @@ function start(command, { cwd, env, output: mode, platform }) {
 }
 
 /**
+ * Looks at the scratch home every `every` milliseconds while the command
+ * runs, and hands each change to `tell` once, with the seconds since the
+ * start. New directories are left for the final report: their files speak
+ * first. Returns the function that stops it, after one last look.
+ */
+function watch(home, ignored, tell, every) {
+  const began = Date.now(), told = new Set();
+  let last = snapshot(home, ignored, { quick: true }), timer;
+  const look = () => {
+    const at = Date.now(), now = snapshot(home, ignored, { quick: true });
+    for (const change of compare(last, now, ignored)) {
+      const key = `${change.change} ${change.path}`;
+      if (told.has(key) || (change.change === 'created' && change.type === 'dir')) continue;
+      told.add(key);
+      tell({ ...change, after: (at - began) / 1000 });
+    }
+    last = now;
+    return Date.now() - at;
+  };
+  // A home that takes long to walk is looked at less often, so the watching stays cheap.
+  const again = wait => { timer = setTimeout(() => again(Math.max(every, look() * 10)), wait); };
+  again(every);
+  return () => { clearTimeout(timer); look(); };
+}
+
+/**
  * Runs `command` (an array: the program, then its arguments) once with a
  * scratch home, and reports what it left there.
  *
  * `options.output` says where the command's own output goes: 'inherit'
  * (the default), 'stderr', or 'capture' to get its last 64,000 characters
- * back in the result.
+ * back in the result. `options.onChange` is called with each change as soon
+ * as it is seen, while the command still runs.
  *
  * Returns { command, exitCode, signal, error, output, changes, real, home }:
  * `changes` is what changed in the scratch home, `real` the real files that
@@ -83,6 +110,8 @@ export async function check(command, options = {}) {
     keepTools = true,
     keep = false,
     output = 'inherit',
+    onChange,
+    interval = 50,
     platform = process.platform,
   } = options;
 
@@ -93,12 +122,18 @@ export async function check(command, options = {}) {
     const before = snapshot(home, ignored);
     const realBefore = realCheck ? lookAtRealFiles(realHome) : null;
 
-    const ran = await start(command, {
-      cwd,
-      env: commandEnv(home, { env, realHome, platform, keepTools }),
-      output,
-      platform,
-    });
+    const stopWatching = onChange ? watch(home, ignored, onChange, interval) : () => {};
+    let ran;
+    try {
+      ran = await start(command, {
+        cwd,
+        env: commandEnv(home, { env, realHome, platform, keepTools }),
+        output,
+        platform,
+      });
+    } finally {
+      stopWatching();
+    }
 
     const changes = compare(before, snapshot(home, ignored), ignored);
     const real = realBefore ? realFilesChanged(realBefore, lookAtRealFiles(realHome)) : [];

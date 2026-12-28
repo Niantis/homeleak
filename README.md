@@ -84,6 +84,25 @@ In a pattern, `*` stays inside one folder, `**` crosses folders and `?` is one
 character. Quote the pattern so your shell leaves it alone. `node_modules` and
 `.git` are never searched.
 
+### Which test, without running each file alone?
+
+`--each` starts the command once per file, which is slow for a large suite.
+`--live` runs it once and says each change the moment it is seen, between the
+lines of the command's own output. With a test runner that prints one line per
+test, the test that wrote is just above:
+
+```console
+$ homeleak --live -- pytest -v
+...
+tests/test_prs.py::test_detail_only_fetches_the_requested_diff PASSED
+homeleak: +352.4s created   .local/state/gh/device-id
+tests/test_prs.py::test_detail_for_a_wrong_base PASSED
+```
+
+The home is looked at twenty times a second, so where tests take a few
+milliseconds each the line comes some tests late. It still narrows the search
+to the tests printed just before it; `--each` on those files settles it.
+
 ### Does it edit a file I already have?
 
 A test may only misbehave when there is something to break. `--seed` copies a
@@ -116,6 +135,7 @@ The exit status is 1 when something was written, so a step is enough:
 | `--no-bait` | Don't plant the bait files. |
 | `--no-real-check` | Don't check whether your real shell and git files changed (see below). |
 | `--no-keep-tools` | Don't point tools at their real folders (see below). |
+| `--live` | Say each change as soon as it is seen, between the lines of the command's output. |
 | `--keep` | Keep the scratch home of a run that wrote something, and print where it is. |
 | `--json` | Print the report as JSON. The command's own output goes to stderr. |
 | `--quiet` | No progress line. |

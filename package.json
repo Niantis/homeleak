@@ -1,0 +1,44 @@
+{
+  "name": "homeleak",
+  "version": "0.1.0",
+  "description": "Find the commands and tests that write in your home directory.",
+  "keywords": [
+    "test",
+    "testing",
+    "hermetic",
+    "isolation",
+    "home",
+    "sandbox",
+    "cli",
+    "ci"
+  ],
+  "license": "MIT",
+  "author": "Niantis",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Niantis/homeleak.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Niantis/homeleak/issues"
+  },
+  "homepage": "https://github.com/Niantis/homeleak#readme",
+  "type": "module",
+  "bin": {
+    "homeleak": "bin/homeleak.js"
+  },
+  "exports": "./src/index.js",
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "self": "node bin/homeleak.js -- node --test"
+  }
+}

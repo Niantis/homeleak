@@ -1,0 +1,202 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+import { globToRegExp } from './glob.js';
+import { check, pool, statusOf } from './run.js';
+
+export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
+
+export const HELP = `homeleak ${VERSION}: find the commands and tests that write in your home directory.
+
+Usage:
+  homeleak [options] -- <command> [args...]
+  homeleak --each <pattern> [options] -- <command> [args...]
+
+The command runs with HOME (and USERPROFILE, XDG_*, APPDATA) pointed at a
+scratch directory. Whatever it creates, changes or deletes there is listed
+afterwards.
+
+Options:
+  --each <pattern>      Run the command once per matching file, each with a
+                        fresh home. The file replaces {} in the command, or is
+                        added at the end. Repeatable.
+  --jobs <n>            With --each: how many runs at once (default: half the CPUs).
+  --seed <dir>          Copy this directory into the scratch home first.
+  --ignore <pattern>    Leave matching paths out of the report. Repeatable.
+  --no-default-ignore   Also report package-manager caches (.npm, .cache, ...).
+  --no-bait             Don't plant .zshrc, .bashrc, .profile and .gitconfig.
+  --no-real-check       Don't check whether your real shell and git files changed.
+  --no-keep-tools       Don't point CARGO_HOME, BUN_INSTALL, ... at the real folders.
+  --keep                Keep the scratch home of a run that wrote something.
+  --json                Print the report as JSON. The command's own output goes to stderr.
+  --quiet               No progress line.
+  -h, --help            Show this help.
+  -v, --version         Show the version.
+
+Patterns: * stays inside one folder, ** crosses folders, ? is one character.
+
+Exit status: 1 when something was written under the home directory, 2 when
+homeleak could not run the command. Otherwise the command's own status
+(with --each: 0).
+`;
+
+const OPTIONS = {
+  each: { type: 'string', multiple: true },
+  jobs: { type: 'string' },
+  seed: { type: 'string' },
+  ignore: { type: 'string', multiple: true },
+  'no-default-ignore': { type: 'boolean' },
+  'no-bait': { type: 'boolean' },
+  'no-real-check': { type: 'boolean' },
+  'no-keep-tools': { type: 'boolean' },
+  keep: { type: 'boolean' },
+  json: { type: 'boolean' },
+  quiet: { type: 'boolean' },
+  help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean', short: 'v' },
+};
+
+/** Files under `cwd` that match any pattern, sorted. node_modules and .git are never searched. */
+export function findFiles(patterns, cwd) {
+  const tests = patterns.map(pattern => globToRegExp(pattern.replaceAll('\\', '/').replace(/^\.\//, '')));
+  const found = [];
+  const walk = relative => {
+    let entries;
+    try {
+      entries = readdirSync(path.join(cwd, relative), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const child = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(child);
+      else if (tests.some(test => test.test(child))) found.push(child);
+    }
+  };
+  walk('');
+  return found.sort();
+}
+
+/** The command for one file: {} replaced where it appears, else the file added at the end. */
+export function commandFor(command, file) {
+  if (command.some(arg => arg.includes('{}'))) return command.map(arg => arg.replaceAll('{}', file));
+  return [...command, file];
+}
+
+const LIMIT = 20;
+function listed(rows) {
+  const shown = rows.slice(0, LIMIT);
+  if (rows.length > LIMIT) shown.push(`  ... and ${rows.length - LIMIT} more`);
+  return shown;
+}
+const row = (change, prefix = '') => `  ${change.change.padEnd(9)} ${prefix}${change.path}${change.type === 'dir' ? '/' : ''}`;
+const leaked = run => run.changes.length > 0 || run.real.length > 0;
+const failed = run => run.exitCode !== 0;
+const show = command => command.join(' ');
+const ending = run => (run.error ? `could not start: ${run.error}`
+  : run.signal ? `stopped by ${run.signal}`
+  : `exit status ${run.exitCode}`);
+
+/** What one run wrote, as report lines. */
+function findings(run) {
+  const out = listed(run.changes.map(change => row(change)));
+  if (run.real.length) {
+    out.push('  These real files changed while it ran (the command may not read HOME):');
+    out.push(...listed(run.real.map(change => row(change, '~/'))));
+  }
+  if (run.home) out.push(`  kept: ${run.home}`);
+  return out;
+}
+
+/** The report for people. */
+export function textReport(runs, { each }) {
+  if (!each) {
+    const [run] = runs;
+    if (leaked(run)) return [`homeleak: \`${show(run.command)}\` wrote under the home directory:`, ...findings(run)].join('\n');
+    if (run.error) return `homeleak: could not start \`${show(run.command)}\`: ${run.error}`;
+    const note = !failed(run) ? '' : run.signal ? ` (the command was stopped by ${run.signal})` : ` (the command exited with status ${run.exitCode})`;
+    return `homeleak: nothing written under the home directory${note}.`;
+  }
+
+  const bad = runs.filter(leaked);
+  const broken = runs.filter(failed);
+  const out = [`homeleak: ${bad.length} of ${runs.length} run${runs.length === 1 ? '' : 's'} wrote under the home directory.`];
+  for (const run of bad) out.push('', run.file, ...findings(run));
+  if (broken.length) {
+    out.push('', broken.length === 1
+      ? '1 command failed, so its file may not have been checked to the end:'
+      : `${broken.length} commands failed, so their files may not have been checked to the end:`);
+    out.push(...listed(broken.map(run => `  ${run.file} (${ending(run)})`)));
+    out.push('Run one alone to see why: homeleak -- <command> <file>');
+  }
+  return out.join('\n');
+}
+
+/** The report for programs. */
+export function jsonReport(runs) {
+  return JSON.stringify({
+    version: VERSION,
+    summary: { runs: runs.length, leaked: runs.filter(leaked).length, failed: runs.filter(failed).length },
+    runs: runs.map(({ command, file, exitCode, signal, error, changes, real, home }) => (
+      { command, file: file ?? null, exitCode, signal, error: error ?? null, changes, real, home }
+    )),
+  }, null, 2);
+}
+
+/** Runs the tool. Returns the exit status. */
+export async function main(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, ...overrides } = {}) {
+  let values, positionals;
+  try {
+    ({ values, positionals } = parseArgs({ args: argv, options: OPTIONS, allowPositionals: true }));
+    if (values.help) { stdout.write(HELP); return 0; }
+    if (values.version) { stdout.write(`${VERSION}\n`); return 0; }
+    if (!positionals.length) throw new Error('no command given. Put it after --, like: homeleak -- npm test');
+    if (values.jobs !== undefined && !(Number.isInteger(Number(values.jobs)) && Number(values.jobs) > 0)) {
+      throw new Error(`--jobs takes a whole number above zero, not "${values.jobs}"`);
+    }
+  } catch (error) {
+    stderr.write(`homeleak: ${error.message}\nTry homeleak --help.\n`);
+    return 2;
+  }
+
+  const options = {
+    cwd,
+    seed: values.seed,
+    ignore: values.ignore ?? [],
+    defaultIgnore: !values['no-default-ignore'],
+    bait: !values['no-bait'],
+    realCheck: !values['no-real-check'],
+    keepTools: !values['no-keep-tools'],
+    keep: Boolean(values.keep),
+    output: values.json ? 'stderr' : 'inherit',
+    ...overrides,
+  };
+
+  let runs;
+  if (values.each) {
+    const files = findFiles(values.each, cwd);
+    if (!files.length) {
+      stderr.write(`homeleak: no file matches ${values.each.join(', ')}\n`);
+      return 2;
+    }
+    const jobs = Number(values.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)));
+    const progress = !values.quiet && !values.json && stderr.isTTY;
+    let done = 0, found = 0;
+    const one = async file => ({ file, ...await check(commandFor(positionals, file), { ...options, output: 'capture' }) });
+    runs = await pool(files, jobs, one, run => {
+      done++;
+      if (leaked(run)) found++;
+      if (progress) stderr.write(`\r[${done}/${files.length}] ${found} wrote under home `);
+    });
+    if (progress) stderr.write('\r\x1b[K');
+  } else {
+    runs = [await check(positionals, options)];
+  }
+
+  stdout.write(`${values.json ? jsonReport(runs) : textReport(runs, { each: Boolean(values.each) })}\n`);
+  if (runs.some(leaked)) return 1;
+  if (runs.some(run => run.error)) return 2;
+  return values.each ? 0 : statusOf(runs[0]);
+}

@@ -1,0 +1,184 @@
+# homeleak
+
+Find the commands and tests that write in your home directory.
+
+```console
+$ npx github:Niantis/homeleak -- npm test
+...
+homeleak: `npm test` wrote under the home directory:
+  created   .myapp/logs/2026-12-29.log
+  created   .myapp/settings.json
+  modified  .zshrc
+```
+
+## Why
+
+A test suite should leave your machine as it found it. Many don't. A test
+calls the real installer, a child process misses the variable that pointed it
+at a temp folder, and now your settings file is rewritten, a log has grown, or
+a line is gone from your `~/.zshrc`. Nothing fails, so nobody notices.
+
+This tool came out of exactly that: a suite of about 2,100 test files in which
+13 wrote in the home directory, and one removed a shell alias from the real
+`~/.zshrc`. Each fix was a line or two. Finding them was the hard part.
+
+## How it works
+
+`homeleak` runs your command with the home directory swapped for a scratch
+one, then lists what changed there:
+
+1. It makes an empty directory and plants a few bait files in it (`.zshrc`,
+   `.bashrc`, `.bash_profile`, `.profile`, `.gitconfig`), so that an edit or a
+   delete shows up, not only a new file.
+2. It points `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
+   `XDG_CACHE_HOME` at it (on Windows: `USERPROFILE`, `HOMEDRIVE`, `HOMEPATH`,
+   `APPDATA` and `LOCALAPPDATA`).
+3. It runs the command, compares the directory before and after, and removes it.
+
+Nothing is installed, patched or traced, so it works with any language and any
+test runner. It has no dependencies and needs Node.js 20 or later.
+
+## Use
+
+Run it straight from GitHub (it is not on npm yet):
+
+```sh
+npx github:Niantis/homeleak -- npm test
+```
+
+or add it to a project:
+
+```sh
+npm install --save-dev github:Niantis/homeleak
+npx homeleak -- npm test
+```
+
+Everything after `--` is your command, exactly as you would type it.
+
+### Which test did it?
+
+`--each` runs the command once per file, each with a fresh home, several at a
+time, and names the files that wrote something:
+
+```console
+$ homeleak --each 'tests/**/*.test.ts' -- bun test ./{}
+homeleak: 2 of 69 runs wrote under the home directory.
+
+tests/history/store.test.ts
+  created   .myapp/settings.json
+
+tests/gateway/routes.test.ts
+  created   .myapp/gateway/keys/
+  created   .myapp/gateway/state/
+```
+
+The file replaces `{}` in the command, or goes at the end when there is no `{}`:
+
+```sh
+homeleak --each 'test/**/*.test.js' -- node --test
+homeleak --each 'tests/**/test_*.py' -- python -m pytest -q
+homeleak --each 'spec/**/*_spec.rb' -- bundle exec rspec
+```
+
+In a pattern, `*` stays inside one folder, `**` crosses folders and `?` is one
+character. Quote the pattern so your shell leaves it alone. `node_modules` and
+`.git` are never searched.
+
+### Does it edit a file I already have?
+
+A test may only misbehave when there is something to break. `--seed` copies a
+directory of your own into the scratch home first:
+
+```sh
+mkdir -p seed/.config/mytool
+echo "alias mytool='old'" > seed/.zshrc
+echo '{"theme":"dark"}' > seed/.config/mytool/settings.json
+homeleak --seed seed -- npm test
+```
+
+### In CI
+
+The exit status is 1 when something was written, so a step is enough:
+
+```yaml
+- run: npx github:Niantis/homeleak -- npm test
+```
+
+## Options
+
+| Option | What it does |
+| --- | --- |
+| `--each <pattern>` | Run the command once per matching file, each with a fresh home. Repeatable. |
+| `--jobs <n>` | With `--each`: how many runs at once. Default: half the CPUs. |
+| `--seed <dir>` | Copy this directory into the scratch home first. |
+| `--ignore <pattern>` | Leave matching paths out of the report. Repeatable. `--ignore .myapp/cache` covers everything under it. |
+| `--no-default-ignore` | Also report package-manager caches (see below). |
+| `--no-bait` | Don't plant the bait files. |
+| `--no-real-check` | Don't check whether your real shell and git files changed (see below). |
+| `--no-keep-tools` | Don't point tools at their real folders (see below). |
+| `--keep` | Keep the scratch home of a run that wrote something, and print where it is. |
+| `--json` | Print the report as JSON. The command's own output goes to stderr. |
+| `--quiet` | No progress line. |
+
+**Exit status.** 1 when something was written under the home directory. 2 when
+`homeleak` could not run the command. Otherwise the command's own status, so a
+failing test suite still fails. With `--each` it is 0 when nothing was written,
+whatever the commands returned; the ones that failed are listed.
+
+## What it leaves alone
+
+**Caches.** Package managers fill caches in the home directory on their own,
+and that says nothing about your tests. These paths are left out of the report
+unless you pass `--no-default-ignore`: `.npm`, `.cache`, `.bun/install/cache`,
+`.yarn/berry/cache`, `.pnpm-store`, `.cargo/registry`, `.cargo/git`,
+`.gradle/caches`, `.m2/repository`, `Library/Caches` and a few more. The full
+list is `DEFAULT_IGNORES` in [src/home.js](src/home.js).
+
+**Tools.** With an empty home, `cargo` can't find its toolchain and `npm`
+downloads every package again. So for each of these variables that is not set
+already, and whose real folder exists, the variable is pointed at the real
+folder: `CARGO_HOME`, `RUSTUP_HOME`, `BUN_INSTALL`, `NVM_DIR`, `VOLTA_HOME`,
+`PYENV_ROOT`, `RBENV_ROOT`, `ASDF_DATA_DIR`, `MISE_DATA_DIR`, `PNPM_HOME`,
+`GOPATH`, `GRADLE_USER_HOME`, `UV_PYTHON_INSTALL_DIR`,
+`PLAYWRIGHT_BROWSERS_PATH`, `npm_config_cache`, `DENO_DIR`, `GOCACHE`,
+`UV_CACHE_DIR`, `PIP_CACHE_DIR` and `COREPACK_HOME`. Pass `--no-keep-tools` for
+a home that is empty in every respect.
+
+## Limits
+
+- **A program that doesn't read `HOME` goes to your real home.** Most do read
+  it. Java doesn't (it asks the system for `user.home`), and neither does code
+  that looks the user up in the password database. As a safety net, `homeleak`
+  looks at a few real files before and after the run (`~/.zshrc`, `~/.bashrc`,
+  `~/.profile`, `~/.gitconfig`, `~/.npmrc`, `~/.ssh/config` and the like) and
+  says so if one changed. It can't tell you about the rest.
+- **Only the home directory is watched.** Writes in the project folder, in
+  the temp folder or anywhere else are not reported.
+- **With `--each`, runs share the project folder.** If your tests write there,
+  use `--jobs 1`.
+- **A test that needs your real home will fail.** That is listed, not hidden:
+  a command that fails may not have reached the code that writes.
+
+## From JavaScript
+
+```js
+import { check } from 'homeleak';
+
+const run = await check(['npm', 'test'], { output: 'capture' });
+run.changes; // [{ change: 'created', path: '.myapp/settings.json', type: 'file' }]
+run.exitCode; // 0
+```
+
+`check(command, options)` takes the options of the command line in camelCase
+(`seed`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `keep`),
+plus `cwd`, `env` and `output` (`'inherit'`, `'stderr'` or `'capture'`).
+
+## Contributing
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+Good places to start are a tool that breaks with a scratch home, or a cache
+that shows up in your report and shouldn't.
+
+## License
+
+[MIT](LICENSE)

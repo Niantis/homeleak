@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { check, pool, statusOf } from '../src/run.js';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const fixture = name => join(root, 'fixtures', name);
+const node = process.execPath;
+
+let realHome;
+beforeEach(() => { realHome = mkdtempSync(join(tmpdir(), 'homeleak-real-')); });
+afterEach(() => rmSync(realHome, { recursive: true, force: true }));
+
+/** The variables the command saw, from the output of fixtures/env.mjs. */
+const seen = output => Object.fromEntries(output.trim().split(/\r?\n/).map(line => {
+  const cut = line.indexOf('=');
+  return [line.slice(0, cut), line.slice(cut + 1)];
+}));
+
+test('the command sees a scratch home, and the scratch home is gone afterwards', async () => {
+  const run = await check([node, fixture('env.mjs'), 'HOME', 'USERPROFILE'], { realHome, output: 'capture' });
+  assert.equal(run.exitCode, 0);
+  const { HOME, USERPROFILE } = seen(run.output);
+  assert.match(HOME, /homeleak-/);
+  assert.notEqual(HOME, realHome);
+  if (process.platform === 'win32') assert.equal(USERPROFILE, HOME);
+  assert.ok(!existsSync(HOME));
+  assert.deepEqual(run.changes, []);
+  assert.equal(run.home, null);
+});
+
+test('a tool keeps its real folder, unless told otherwise', async () => {
+  mkdirSync(join(realHome, '.cargo'));
+  const env = { ...process.env };
+  delete env.CARGO_HOME;
+  const command = [node, fixture('env.mjs'), 'CARGO_HOME'];
+  const kept = await check(command, { realHome, env, output: 'capture' });
+  assert.equal(seen(kept.output).CARGO_HOME, join(realHome, '.cargo'));
+  const left = await check(command, { realHome, env, output: 'capture', keepTools: false });
+  assert.equal(seen(left.output).CARGO_HOME, '');
+});
+
+test('what the command wrote comes back as changes', async () => {
+  const run = await check([node, fixture('write.mjs'), 'deep/down/file.txt'], { realHome, output: 'capture' });
+  assert.deepEqual(run.changes, [{ change: 'created', path: 'deep/down/file.txt', type: 'file' }]);
+  assert.deepEqual(run.real, []);
+});
+
+test('a change of permissions alone is a change', { skip: process.platform === 'win32' }, async () => {
+  const run = await check(['sh', '-c', 'chmod 600 "$HOME/.zshrc"'], { realHome, output: 'capture' });
+  assert.deepEqual(run.changes, [{ change: 'modified', path: '.zshrc', type: 'file' }]);
+});
+
+test('a command that cannot start says so', { skip: process.platform === 'win32' }, async () => {
+  const run = await check(['homeleak-no-such-command-anywhere'], { realHome, output: 'capture' });
+  assert.equal(run.exitCode, null);
+  assert.match(run.error, /ENOENT/);
+});
+
+test('a run ended by a signal gets the status a shell would give', () => {
+  assert.equal(statusOf({ exitCode: 3, signal: null }), 3);
+  assert.equal(statusOf({ exitCode: 0, signal: null }), 0);
+  assert.equal(statusOf({ exitCode: null, signal: 'SIGTERM' }), 143);
+});
+
+test('the pool keeps results in order and never runs more than its limit', async () => {
+  let now = 0, most = 0;
+  const finished = [];
+  const results = await pool([30, 5, 20, 1, 10], 2, async wait => {
+    most = Math.max(most, ++now);
+    await new Promise(resolve => setTimeout(resolve, wait));
+    now--;
+    return wait * 2;
+  }, result => finished.push(result));
+  assert.deepEqual(results, [60, 10, 40, 2, 20]);
+  assert.equal(most, 2);
+  assert.equal(finished.length, 5);
+});
+
+test('an empty pool is done at once', async () => {
+  assert.deepEqual(await pool([], 4, async () => 1), []);
+});

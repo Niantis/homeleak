@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -126,6 +126,43 @@ test('--keep leaves the scratch home of a leaking run to look at', async () => {
 test('a clean run with --keep leaves nothing behind', async () => {
   const { out } = await run(['--keep', '--', node, fixture('temp.mjs')]);
   assert.doesNotMatch(out, /kept:/);
+});
+
+test('--home-in makes the scratch home in the directory it names, and clears it afterwards', async () => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'homeleak-parent-')));
+  try {
+    const { status, out } = await run(['--home-in', parent, '--keep', '--', node, fixture('write.mjs'), 'left.txt', 'kept']);
+    assert.equal(status, 1);
+    const kept = out.match(/ {2}kept: (.+)\n/)?.[1];
+    assert.equal(dirname(kept ?? ''), parent, out);
+    assert.equal(readFileSync(join(kept, 'left.txt'), 'utf8'), 'kept');
+    rmSync(kept, { recursive: true, force: true });
+
+    await run(['--home-in', parent, '--', node, fixture('write.mjs'), 'gone.txt']);
+    assert.deepEqual(readdirSync(parent), []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('--home-in is read from the folder the tool runs in', async () => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'homeleak-parent-')));
+  try {
+    mkdirSync(join(parent, 'homes'));
+    const { out } = await run(['--home-in', 'homes', '--keep', '--', node, fixture('write.mjs'), 'left.txt'], { cwd: parent });
+    assert.equal(dirname(out.match(/ {2}kept: (.+)\n/)?.[1] ?? ''), join(parent, 'homes'), out);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
+test('--home-in with something that is not a directory is a usage error', async () => {
+  for (const dir of [join(realHome, 'missing'), fixture('temp.mjs')]) {
+    const { status, out, err } = await run(['--home-in', dir, '--', node, fixture('temp.mjs')]);
+    assert.equal(status, 2);
+    assert.equal(out, '');
+    assert.equal(err, `homeleak: --home-in takes a directory that exists, not "${dir}"\nTry homeleak --help.\n`);
+  }
 });
 
 test('a real file that changes while the command runs is reported', async () => {

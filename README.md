@@ -203,6 +203,7 @@ The step fails when something was written, and the annotations above say where.
 | `--each <pattern>` | Run the command once per matching file, each with a fresh home. Repeatable. |
 | `--jobs <n>` | With `--each`: how many runs at once. Default: half the CPUs. |
 | `--seed <dir>` | Copy this directory into the scratch home first. |
+| `--home-in <dir>` | Make the scratch home in this directory, not in the temp folder (see Limits). |
 | `--ignore <pattern>` | Leave matching paths out of the report. Repeatable. `--ignore .myapp/cache` covers everything under it. |
 | `--no-default-ignore` | Also report package-manager caches (see below). |
 | `--no-bait` | Don't plant the bait files. |
@@ -253,6 +254,12 @@ a home that is empty in every respect.
   use `--jobs 1`.
 - **A test that needs your real home will fail.** That is listed, not hidden:
   a command that fails may not have reached the code that writes.
+- **The scratch home is in the temp folder.** A few programs treat such a
+  home differently: a test helper that wants a folder outside the temp
+  folder and looks for one under the home directory, or a tool that refuses
+  to keep its settings there. `--home-in <dir>` makes the scratch home in a
+  directory of your choice. Pick one outside the project, so that the test
+  runner doesn't walk into it.
 
 ## From JavaScript
 
@@ -265,7 +272,7 @@ run.exitCode; // 0
 ```
 
 `check(command, options)` takes the options of the command line in camelCase
-(`seed`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `java`, `shell`, `keep`),
+(`seed`, `homeIn`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `java`, `shell`, `keep`),
 plus `cwd`, `env` and `output` (`'inherit'`, `'stderr'` or `'capture'`).
 
 ## Found this way

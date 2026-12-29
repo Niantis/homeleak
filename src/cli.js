@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -23,6 +23,9 @@ Options:
                         added at the end. Repeatable.
   --jobs <n>            With --each: how many runs at once (default: half the CPUs).
   --seed <dir>          Copy this directory into the scratch home first.
+  --home-in <dir>       Make the scratch home in this directory, not in the
+                        temp folder: some commands treat a home under the
+                        temp folder differently.
   --ignore <pattern>    Leave matching paths out of the report. Repeatable.
   --no-default-ignore   Also report package-manager caches (.npm, .cache, ...).
   --no-bait             Don't plant .zshrc, .bashrc, .profile and .gitconfig.
@@ -53,6 +56,7 @@ const OPTIONS = {
   each: { type: 'string', multiple: true },
   jobs: { type: 'string' },
   seed: { type: 'string' },
+  'home-in': { type: 'string' },
   ignore: { type: 'string', multiple: true },
   'no-default-ignore': { type: 'boolean' },
   'no-bait': { type: 'boolean' },
@@ -199,6 +203,14 @@ export function annotations(runs, { each, cwd = process.cwd(), workspace = cwd }
   });
 }
 
+function isDirectory(dir) {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** Runs the tool. Returns the exit status. */
 export async function main(argv, { cwd = process.cwd(), stdout = process.stdout, stderr = process.stderr, github = null, ...overrides } = {}) {
   let values, positionals;
@@ -210,6 +222,9 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     if (values.jobs !== undefined && !(Number.isInteger(Number(values.jobs)) && Number(values.jobs) > 0)) {
       throw new Error(`--jobs takes a whole number above zero, not "${values.jobs}"`);
     }
+    if (values['home-in'] !== undefined && !isDirectory(path.resolve(cwd, values['home-in']))) {
+      throw new Error(`--home-in takes a directory that exists, not "${values['home-in']}"`);
+    }
   } catch (error) {
     stderr.write(`homeleak: ${error.message}\nTry homeleak --help.\n`);
     return 2;
@@ -218,6 +233,7 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
   const options = {
     cwd,
     seed: values.seed,
+    homeIn: values['home-in'] === undefined ? undefined : path.resolve(cwd, values['home-in']),
     ignore: values.ignore ?? [],
     defaultIgnore: !values['no-default-ignore'],
     bait: !values['no-bait'],

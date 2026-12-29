@@ -92,7 +92,8 @@ function watch(home, ignored, tell, every) {
  * `options.output` says where the command's own output goes: 'inherit'
  * (the default), 'stderr', or 'capture' to get its last 64,000 characters
  * back in the result. `options.onChange` is called with each change as soon
- * as it is seen, while the command still runs.
+ * as it is seen, while the command still runs. `options.homeIn` is the
+ * directory the scratch home is made in (the temp folder when left out).
  *
  * Returns { command, exitCode, signal, error, output, changes, real, home }:
  * `changes` is what changed in the scratch home, `real` the real files that
@@ -105,6 +106,7 @@ export async function check(command, options = {}) {
     realHome = homedir(),
     bait = true,
     seed,
+    homeIn,
     ignore = [],
     defaultIgnore = true,
     realCheck = true,
@@ -118,7 +120,7 @@ export async function check(command, options = {}) {
     platform = process.platform,
   } = options;
 
-  const home = createScratchHome({ bait, seed });
+  const home = createScratchHome({ bait, seed, parent: homeIn });
   homes.add(home);
   try {
     const ignored = matcher([...(defaultIgnore ? DEFAULT_IGNORES : []), ...ignore]);

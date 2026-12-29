@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (2026-12-29)
+
+- `--home-in <dir>` makes the scratch home in a directory of your choice
+  instead of the temp folder, for a command that treats a home under the temp
+  folder differently. From JavaScript: the `homeIn` option of `check`.
+
 ## 0.4.0 (2026-12-29)
 
 - A GitHub Action: `uses: Niantis/homeleak@v0` with the command in `run`, and

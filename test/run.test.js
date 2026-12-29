@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, test } from 'node:test';
@@ -33,6 +33,17 @@ test('the command sees a scratch home, and the scratch home is gone afterwards',
   assert.ok(!existsSync(HOME));
   assert.deepEqual(run.changes, []);
   assert.equal(run.home, null);
+});
+
+test('homeIn says where the scratch home is made', async () => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'homeleak-parent-')));
+  try {
+    const run = await check([node, fixture('env.mjs'), 'HOME'], { realHome, homeIn: parent, output: 'capture' });
+    assert.equal(dirname(seen(run.output).HOME), parent);
+    assert.deepEqual(readdirSync(parent), []);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
 });
 
 test('a tool keeps its real folder, unless told otherwise', async () => {

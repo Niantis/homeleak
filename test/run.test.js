@@ -79,6 +79,15 @@ test('each change is told once, while the command still runs', async () => {
   assert.equal(run.changes.length, 3);
 });
 
+test('a file seen while it is still being written is told once', async () => {
+  const told = [];
+  const run = await check([node, fixture('slow.mjs'), 'slow.txt', '300'], {
+    realHome, output: 'capture', interval: 20, onChange: change => told.push(`${change.change} ${change.path}`),
+  });
+  assert.deepEqual(told, ['created slow.txt']);
+  assert.deepEqual(run.changes, [{ change: 'created', path: 'slow.txt', type: 'file' }]);
+});
+
 test('a new folder is told through the files in it', async () => {
   const told = [];
   await check([node, fixture('write.mjs'), 'app/logs/today.log'], { realHome, output: 'capture', interval: 20, onChange: change => told.push(change.path) });

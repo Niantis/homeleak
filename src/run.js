@@ -73,6 +73,8 @@ function watch(home, ignored, tell, every) {
     for (const change of compare(last, now, ignored)) {
       const key = `${change.change} ${change.path}`;
       if (told.has(key) || (change.change === 'created' && change.type === 'dir')) continue;
+      // A file caught while it was being written is created, then modified: one line says it.
+      if (change.change === 'modified' && told.has(`created ${change.path}`)) continue;
       told.add(key);
       tell({ ...change, after: (at - began) / 1000 });
     }

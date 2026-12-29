@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1 (2026-12-29)
+
+- With `--live`, a file caught while it was still being written was said
+  twice, as created and then as modified. It is said once, as created.
+
 ## 0.5.0 (2026-12-29)
 
 - `--home-in <dir>` makes the scratch home in a directory of your choice

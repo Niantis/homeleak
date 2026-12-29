@@ -31,3 +31,24 @@ jobs:
       - run: node --test
       - name: Its own tests write nothing in the home directory
         run: node bin/homeleak.js -- node --test
+
+  action:
+    name: The action on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: One command line
+        uses: ./
+        with:
+          run: node fixtures/exit.mjs 0 && node fixtures/temp.mjs
+      - name: Once per file, from a folder below the root
+        uses: ./
+        with:
+          run: node
+          each: each/clean.case.mjs
+          options: --jobs 1
+          working-directory: fixtures

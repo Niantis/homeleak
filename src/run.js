@@ -35,13 +35,14 @@ const STDIO = {
 
 /**
  * Starts the command and waits for it. On Windows the command goes through
- * cmd.exe, because npm, npx and friends are .cmd files there.
+ * cmd.exe, because npm, npx and friends are .cmd files there. With `shell`,
+ * the command is one line that the shell reads as it is: sh, or cmd on Windows.
  */
-function start(command, { cwd, env, output: mode, platform }) {
+function start(command, { cwd, env, output: mode, platform, shell }) {
   return new Promise(resolve => {
     const stdio = STDIO[mode] ?? STDIO.inherit;
-    const child = platform === 'win32'
-      ? spawn(command.map(quoteForCmd).join(' '), { cwd, env, stdio, shell: true })
+    const child = shell ? spawn(command.join(' '), { cwd, env, stdio, shell: true })
+      : platform === 'win32' ? spawn(command.map(quoteForCmd).join(' '), { cwd, env, stdio, shell: true })
       : spawn(command[0], command.slice(1), { cwd, env, stdio });
     running.add(child);
     let output = '';
@@ -109,6 +110,7 @@ export async function check(command, options = {}) {
     realCheck = true,
     keepTools = true,
     java = false,
+    shell = false,
     keep = false,
     output = 'inherit',
     onChange,
@@ -131,6 +133,7 @@ export async function check(command, options = {}) {
         env: commandEnv(home, { env, realHome, platform, keepTools, java }),
         output,
         platform,
+        shell,
       });
     } finally {
       stopWatching();

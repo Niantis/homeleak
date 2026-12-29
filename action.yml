@@ -1,0 +1,38 @@
+name: homeleak
+description: Fail the job when a command, or one of its test files, writes in the home directory.
+author: Niantis
+branding:
+  icon: home
+  color: orange
+
+inputs:
+  run:
+    description: The command line to check. It runs in sh, or in cmd on Windows.
+    required: true
+  each:
+    description: >-
+      Patterns of files, one per line. The command then runs once per matching
+      file, each with a fresh home. The file name replaces {} in the command,
+      or is added at the end.
+    required: false
+    default: ''
+  options:
+    description: Other homeleak options, as on the command line. For example --java --jobs 4.
+    required: false
+    default: ''
+  working-directory:
+    description: The folder to run in.
+    required: false
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - name: homeleak
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        HOMELEAK_RUN: ${{ inputs.run }}
+        HOMELEAK_EACH: ${{ inputs.each }}
+        HOMELEAK_OPTIONS: ${{ inputs.options }}
+      run: node "$GITHUB_ACTION_PATH/action/main.js"

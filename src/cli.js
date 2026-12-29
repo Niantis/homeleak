@@ -30,6 +30,8 @@ Options:
   --no-keep-tools       Don't point CARGO_HOME, BUN_INSTALL, ... at the real folders.
   --java                Move the home directory that Java programs see as well.
                         Java does not read HOME.
+  --shell               The command is one line for the shell (sh, or cmd on
+                        Windows), so it can hold &&, pipes and redirections.
   --live                Say each change as soon as it is seen, between the lines
                         of the command's output.
   --keep                Keep the scratch home of a run that wrote something.
@@ -57,6 +59,7 @@ const OPTIONS = {
   'no-real-check': { type: 'boolean' },
   'no-keep-tools': { type: 'boolean' },
   java: { type: 'boolean' },
+  shell: { type: 'boolean' },
   live: { type: 'boolean' },
   keep: { type: 'boolean' },
   json: { type: 'boolean' },
@@ -94,10 +97,14 @@ export function findFiles(patterns, cwd) {
   return found.sort();
 }
 
-/** The command for one file: {} replaced where it appears, else the file added at the end. */
-export function commandFor(command, file) {
+/**
+ * The command for one file: {} replaced where it appears, else the file added
+ * at the end. Added to a line for the shell, a name with a space or another
+ * character the shell would read goes in double quotes.
+ */
+export function commandFor(command, file, { shell = false } = {}) {
   if (command.some(arg => arg.includes('{}'))) return command.map(arg => arg.replaceAll('{}', file));
-  return [...command, file];
+  return [...command, shell && !/^[\w@%+=:,./-]+$/.test(file) ? `"${file}"` : file];
 }
 
 const LIMIT = 20;
@@ -217,13 +224,17 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     realCheck: !values['no-real-check'],
     keepTools: !values['no-keep-tools'],
     java: Boolean(values.java),
+    shell: Boolean(values.shell),
     keep: Boolean(values.keep),
     output: values.json ? 'stderr' : 'inherit',
     onChange: values.live ? change => stderr.write(`homeleak: +${change.after.toFixed(1)}s${row(change).slice(1)}\n`) : undefined,
     ...overrides,
   };
 
-  if (!values.java && looksLikeJava(positionals)) {
+  // A line for the shell is one argument, whatever the number of words it was given in.
+  const command = values.shell ? [positionals.join(' ')] : positionals;
+
+  if (!values.java && looksLikeJava(values.shell ? command[0].trim().split(/\s+/) : command)) {
     stderr.write('homeleak: Java does not read HOME, so what it writes in your home will not be seen. Pass --java to move its home too.\n');
   }
 
@@ -237,7 +248,7 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     const jobs = Number(values.jobs ?? Math.max(1, Math.floor(availableParallelism() / 2)));
     const progress = !values.quiet && !values.json && stderr.isTTY;
     let done = 0, found = 0;
-    const one = async file => ({ file, ...await check(commandFor(positionals, file), { ...options, output: 'capture', onChange: undefined }) });
+    const one = async file => ({ file, ...await check(commandFor(command, file, { shell: values.shell }), { ...options, output: 'capture', onChange: undefined }) });
     runs = await pool(files, jobs, one, run => {
       done++;
       if (leaked(run)) found++;
@@ -245,7 +256,7 @@ export async function main(argv, { cwd = process.cwd(), stdout = process.stdout,
     });
     if (progress) stderr.write('\r\x1b[K');
   } else {
-    runs = [await check(positionals, options)];
+    runs = [await check(command, options)];
   }
 
   stdout.write(`${values.json ? jsonReport(runs) : textReport(runs, { each: Boolean(values.each) })}\n`);

@@ -201,6 +201,10 @@ test('a command that cannot start is an error, not a clean run', async () => {
 test('the file goes where {} is, or at the end', () => {
   assert.deepEqual(commandFor(['bun', 'test', './{}'], 'tests/a.test.ts'), ['bun', 'test', './tests/a.test.ts']);
   assert.deepEqual(commandFor(['pytest', '-q'], 'tests/test_a.py'), ['pytest', '-q', 'tests/test_a.py']);
+  // Added to a line for the shell, a name the shell would cut or read goes in quotes.
+  assert.deepEqual(commandFor(['npm test --'], 'tests/a.test.js', { shell: true }), ['npm test --', 'tests/a.test.js']);
+  assert.deepEqual(commandFor(['npm test --'], 'tests/my file (1).js', { shell: true }), ['npm test --', '"tests/my file (1).js"']);
+  assert.deepEqual(commandFor(['node {} && echo done'], 'tests/my file.js', { shell: true }), ['node tests/my file.js && echo done']);
 });
 
 test('files are found by pattern, sorted, and never in node_modules or .git', () => {
@@ -262,6 +266,36 @@ test('a Java command is told that --java exists, and not once it is given', asyn
   assert.doesNotMatch(withIt.err, /Java does not read HOME/);
   const other = await run(['--', node, fixture('exit.mjs'), '0']);
   assert.doesNotMatch(other.err, /Java does not read HOME/);
+});
+
+// The same line works in sh and in cmd: a quoted program, then && between two commands.
+const line = (...commands) => commands.map(words => words.map(word => `"${word}"`).join(' ')).join(' && ');
+
+test('--shell hands the command to the shell as one line', async () => {
+  const both = await run(['--shell', '--', line([node, fixture('exit.mjs'), '0'], [node, fixture('write.mjs'), 'second.txt'])]);
+  assert.equal(both.status, 1);
+  assert.match(both.out, /created {3}second\.txt\n/);
+
+  // The words of a line can come as separate arguments too.
+  const pieces = await run(['--shell', '--', `"${node}"`, `"${fixture('exit.mjs')}"`, '4']);
+  assert.equal(pieces.status, 4);
+
+  // Without --shell, && is an argument like any other: the second command never runs.
+  const plain = await run(['--', node, fixture('exit.mjs'), '0', '&&', node, fixture('write.mjs'), 'second.txt']);
+  assert.equal(plain.status, 0);
+});
+
+test('--shell with --each puts the file in the line', async () => {
+  const added = await run(['--shell', '--each', 'fixtures/each/*.case.mjs', '--', `"${node}"`]);
+  assert.match(added.out, /^homeleak: 1 of 3 runs wrote under the home directory\.\n\nfixtures\/each\/leaky\.case\.mjs\n/);
+  const placed = await run(['--shell', '--each', 'fixtures/each/leaky.case.mjs', '--', line([node, '{}'], [node, fixture('exit.mjs'), '0'])]);
+  assert.match(placed.out, /^homeleak: 1 of 1 run wrote under the home directory\.\n/);
+});
+
+test('--shell still says that Java does not read HOME', async () => {
+  const gradlew = join(realHome, 'gradlew'); // not there: the warning comes before the command starts
+  const java = await run(['--shell', '--', `${gradlew} test && echo done`]);
+  assert.match(java.err, /^homeleak: Java does not read HOME/);
 });
 
 const created = (...paths) => paths.map(entry => (entry.endsWith('/')

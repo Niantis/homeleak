@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 (2026-12-29)
+
+- A GitHub Action: `uses: Niantis/homeleak@v0` with the command in `run`, and
+  the patterns of the test files in `each` to name the ones that write.
+- `--shell` takes the command as one line for the shell (`sh`, or `cmd` on
+  Windows), so it can hold `&&`, pipes and redirections. From JavaScript: the
+  `shell` option of `check`.
+
 ## 0.3.0 (2026-12-29)
 
 - On GitHub Actions, each run that wrote gets an error annotation, so the

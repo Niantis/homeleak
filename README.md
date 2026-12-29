@@ -163,6 +163,39 @@ homeleak: This file wrote under the home directory: .myapp/settings.json
 The annotations are left out with `--json`, where standard output holds the
 report and nothing else.
 
+### As a GitHub Action
+
+The same check as a step of its own, with nothing to install: the runners of
+GitHub come with Node.js.
+
+```yaml
+- uses: Niantis/homeleak@v0
+  with:
+    run: npm test
+```
+
+To name the test files that write, give the patterns of the files. The command
+then runs once per file, and the file name is added at the end of it (or put
+where `{}` is):
+
+```yaml
+- uses: Niantis/homeleak@v0
+  with:
+    run: node --test
+    each: |
+      test/**/*.test.js
+      lib/**/*.spec.js
+```
+
+| Input | What it is |
+| --- | --- |
+| `run` | The command line to check. It runs in `sh`, or in `cmd` on Windows, so it can hold `&&`. One line: for more, call a script. |
+| `each` | Patterns of files, one per line. Optional. |
+| `options` | Other options of homeleak, as on the command line: `--java --jobs 4`. Optional. |
+| `working-directory` | The folder to run in. Default: the root of the repository. |
+
+The step fails when something was written, and the annotations above say where.
+
 ## Options
 
 | Option | What it does |
@@ -176,6 +209,7 @@ report and nothing else.
 | `--no-real-check` | Don't check whether your real shell and git files changed (see below). |
 | `--no-keep-tools` | Don't point tools at their real folders (see below). |
 | `--java` | Move the home directory that Java programs see as well (see above). |
+| `--shell` | The command is one line for the shell (`sh`, or `cmd` on Windows), so it can hold `&&`, pipes and redirections: `homeleak --shell -- 'make build && make test'`. |
 | `--live` | Say each change as soon as it is seen, between the lines of the command's output. |
 | `--keep` | Keep the scratch home of a run that wrote something, and print where it is. |
 | `--json` | Print the report as JSON. The command's own output goes to stderr. |
@@ -231,7 +265,7 @@ run.exitCode; // 0
 ```
 
 `check(command, options)` takes the options of the command line in camelCase
-(`seed`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `java`, `keep`),
+(`seed`, `ignore`, `defaultIgnore`, `bait`, `realCheck`, `keepTools`, `java`, `shell`, `keep`),
 plus `cwd`, `env` and `output` (`'inherit'`, `'stderr'` or `'capture'`).
 
 ## Found this way
